@@ -1,3 +1,19 @@
+> ## ⚠️ Fork notice
+>
+> **This is a modified fork of [OptiScaler](https://github.com/optiscaler/OptiScaler).**
+> Modifications by Olivier Pelgrin, September 2026. Licensed under GPL-3.0, as upstream.
+>
+> It exists to make **AMD FSR Ray Regeneration** usable in place of NVIDIA DLSS Ray
+> Reconstruction — currently **Cyberpunk 2077 and DirectX 12 only**. It is not a
+> general-purpose replacement for upstream OptiScaler, and it is not supported by the
+> OptiScaler team. **Please do not report issues from this fork to them.**
+>
+> The FSR-RR translation layer is the work of [Zach Hembree](https://github.com/ZachHembree/OptiScaler),
+> with fixes from [LordRhysJones](https://github.com/LordRhysJones/OptiRR).
+> Full lineage and per-change attribution: **[FORK-NOTICE.md](FORK-NOTICE.md)**.
+
+---
+
 <div align="center">
 
   ![Logo](https://github.com/user-attachments/assets/c7dad5da-0b29-4710-8a57-b58e4e407abd)
