@@ -13,11 +13,6 @@ using namespace OptiMath;
 using FSRDConvDesc = FSRDPreprocessor_Dx12::ConversionDesc;
 using FSRDCompDesc = FSRDPreprocessor_Dx12::CompositionDesc;
 
-/**
- * @brief Retrieves a matrix from the given parameter table. Matrices used by DLSS are in column-major
- * order, but DirectXMath operations assume row-major. Appropriate for passing to DirectX shaders, but not for
- * CPU-side operations without transposing.
- */
 static bool TryGetNGXMatrixTranspose(const NVSDK_NGX_Parameter& ngxParams, const char* key, DirectX::XMMATRIX& outValue)
 {
     float* pMat = nullptr;
@@ -31,10 +26,6 @@ static bool TryGetNGXMatrixTranspose(const NVSDK_NGX_Parameter& ngxParams, const
         return false;
 }
 
-/**
- * @brief Retrieves a matrix from the given parameter table and transposes it for CPU-side
- * operations with DirectXMath.
- */
 static bool TryGetNGXMatrix(const NVSDK_NGX_Parameter& ngxParams, const char* key, DirectX::XMMATRIX& outValue)
 {
     if (TryGetNGXMatrixTranspose(ngxParams, key, outValue))
@@ -59,31 +50,16 @@ static bool TryGetLoggedResource(const NVSDK_NGX_Parameter& ngxParams, const cha
     return success;
 }
 
-/**
- * @brief Calculates vertical FOV according to: FOVv = 2 * arctan( 1 / M22 )
- * @param proj View to Clip / Perspective projection matrix
- * @return Vertical field of view in radians
- */
 static float GetVertFovFromProjectionMatrixRad(const XMMATRIX& proj)
 {
     return float(2.0 * (std::atan(1.0 / (double) proj.r[1].m128_f32[1])));
 }
 
-/**
- * @brief Calculates horizontal FOV according to: FOVh = 2 * arctan( 1 / M11 )
- * @param proj View to Clip / Perspective projection matrix
- * @return Horizontal field of view in radians
- */
 static float GetHorzFovFromProjectionMatrixRad(const XMMATRIX& proj)
 {
     return float(2.0 * (std::atan(1.0 / (double) proj.r[0].m128_f32[0])));
 }
 
-/**
- * @brief Calculates aspect ratio (width / height) as AR = M22 / M11
- * @param proj View to Clip / Perspective projection matrix
- * @return Aspect ratio as an fp32 decimal e.g. 1.778
- */
 static float GetAspectRatioFromProjectionMatrix(const XMMATRIX& proj)
 {
     return proj.r[1].m128_f32[1] / proj.r[0].m128_f32[0];
@@ -114,23 +90,6 @@ static XMFLOAT3 GetFloat3Column(const XMMATRIX& mat, int col)
     return { mat.r[0].m128_f32[col], mat.r[1].m128_f32[col], mat.r[2].m128_f32[col] };
 }
 
-static FfxApiFloatCoords3D GetFloat3ColumnFFX(const XMMATRIX& mat, int col)
-{
-    return { mat.r[0].m128_f32[col], mat.r[1].m128_f32[col], mat.r[2].m128_f32[col] };
-}
-
-static FfxApiFloatCoords3D GetFloat3FFX(const XMVECTOR& vec4)
-{
-    FfxApiFloatCoords3D vec3 = {};
-    XMStoreFloat3(reinterpret_cast<XMFLOAT3*>(&vec3), vec4);
-    return vec3;
-}
-
-static const FfxApiFloatCoords3D& GetFloat3FFX(const XMFLOAT3& vec3)
-{
-    return *reinterpret_cast<const FfxApiFloatCoords3D*>(&vec3);
-}
-
 static ID3D12Resource* GetD3D12ResFromFFX(const FfxApiResource& resource)
 {
     return static_cast<ID3D12Resource*>(resource.resource);
@@ -147,7 +106,6 @@ struct ViewPlanes
 static ViewPlanes GetViewPlanes(const DirectX::XMMATRIX& projection, bool isInverted)
 {
     ViewPlanes planes;
-    // View to clip
     float A = projection.r[2].m128_f32[2];
     float B = projection.r[2].m128_f32[3];
     float W = projection.r[3].m128_f32[2];
@@ -158,20 +116,12 @@ static ViewPlanes GetViewPlanes(const DirectX::XMMATRIX& projection, bool isInve
 
     if (isInverted)
     {
-        // Inverted: Near is at D=1, Far is at D=0
-        // 1 = A/W + B/(n*W) -> n = B / (W - A)
         planes.nearPlane = std::abs(B / (W - A));
-
-        // 0 = A/W + B/(f*W) -> f = -B / A
         planes.farPlane = std::abs(-B / A);
     }
     else
     {
-        // Standard: Near is at D=0, Far is at D=1
-        // 0 = A/W + B/(n*W) -> n = -B / A
         planes.nearPlane = std::abs(-B / A);
-
-        // 1 = A/W + B/(f*W) -> f = B / (W - A)
         planes.farPlane = std::abs(B / (W - A));
     }
 
@@ -289,7 +239,6 @@ constexpr auto kDebugModes = std::to_array<ModeNamePair>(
     { "Signal2", (uint64_t) DebugModes::Signal2 },
 });
 
-
 constexpr auto kDenoiserModes = std::to_array<std::pair<const char*, int>>(
 { 
     { "Mode 2", 0 }, 
@@ -328,7 +277,6 @@ bool FSRDFeatureDx12::InitFSR3(const NVSDK_NGX_Parameter* InParameters)
 {
     LOG_FUNC();
 
-    // Init upscaler first - borrow some init boilerplate and some cfg
     if (FSR31FeatureDx12::InitFSR3(InParameters))
     {
         SetInit(false);
@@ -358,662 +306,448 @@ bool FSRDFeatureDx12::InitFSR3(const NVSDK_NGX_Parameter* InParameters)
 
 bool FSRDFeatureDx12::CreateDenoiserContext() 
 {
-    ScopedSkipSpoofing skipSpoofing {};
-    auto& state = State::Instance();
-    const auto& cfg = *Config::Instance();
-
-    if (!QueryDenoiserVersions())
-        return false;
-
-    state.ffxDenoiserUpscalerVersion = Version();
-    parse_version(state.ffxDenoiserVersionNames[cfg.FfxDenoiserIndex.value_or_default()]);
-
-    // Get current mode and populate mode map
-    _isMode2 = cfg.FfxDenoiserMode.value_or_default() == 0;
-    state.ffxDenoiserModes.resize(kDenoiserModes.size());
-    state.ffxDenoiserModeNames.reserve(kDenoiserModes.size());
-    state.ffxDenoiserModes.clear();
-    state.ffxDenoiserModeNames.clear();
-
-    for (const auto& mode : kDenoiserModes)
-    {
-        state.ffxDenoiserModes.push_back(mode.second);
-        state.ffxDenoiserModeNames.emplace(mode.second, mode.first);
-    }
-
-    ffxOverrideVersion vidOverride = 
-    {
-        .header = { .type = FFX_API_DESC_TYPE_OVERRIDE_VERSION },
-        .versionId = state.ffxDenoiserVersionIds[cfg.FfxDenoiserIndex.value_or_default()]
-    };
-    // Create context
-    // Backend desc
-    ffxCreateBackendDX12Desc backendDesc = 
-    { 
-        .header = 
-        { 
-            .type = FFX_API_CREATE_CONTEXT_DESC_TYPE_BACKEND_DX12,
-            .pNext = &vidOverride.header // Chain override into backend desc
-        },
-        .device = Device
-    };    
-    // Chain: ContextDesc -> BackendDesc -> OverrideVersion
-    // Composited radiance with fused albedo without a dominant light source
-    _denoiserCtxDesc = 
-    {
-        .header = 
-        { 
-            .type = FFX_API_CREATE_CONTEXT_DESC_TYPE_DENOISER,
-            // Chain backend desc into context desc
-            .pNext = &backendDesc.header
-        },
-        .version = FFX_DENOISER_VERSION,
-        .maxRenderSize = { RenderWidth(), RenderHeight() },
-        .mode = uint32_t(_isMode2 ? FFX_DENOISER_MODE_2_SIGNALS : FFX_DENOISER_MODE_1_SIGNAL),
-        .flags = 0
-    };
-
+ScopedSkipSpoofing skipSpoofing {};
+auto& state = State::Instance();
+const auto& cfg = *Config::Instance();
+if (!QueryDenoiserVersions())
+return false;
+state.ffxDenoiserUpscalerVersion = Version();
+parse_version(state.ffxDenoiserVersionNames[cfg.FfxDenoiserIndex.value_or_default()]);
+_isMode2 = cfg.FfxDenoiserMode.value_or_default() == 0;
+state.ffxDenoiserModes.resize(kDenoiserModes.size());
+state.ffxDenoiserModeNames.reserve(kDenoiserModes.size());
+state.ffxDenoiserModes.clear();
+state.ffxDenoiserModeNames.clear();
+for (const auto& mode : kDenoiserModes)
+{
+state.ffxDenoiserModes.push_back(mode.second);
+state.ffxDenoiserModeNames.emplace(mode.second, mode.first);
+}
+ffxOverrideVersion vidOverride =
+{
+.header = { .type = FFX_API_DESC_TYPE_OVERRIDE_VERSION },
+.versionId = state.ffxDenoiserVersionIds[cfg.FfxDenoiserIndex.value_or_default()]
+};
+ffxCreateBackendDX12Desc backendDesc =
+{
+.header =
+{
+.type = FFX_API_CREATE_CONTEXT_DESC_TYPE_BACKEND_DX12,
+.pNext = &vidOverride.header
+},
+.device = Device
+};
+uint32_t sigFlags = _isMode2
+? (FFX_DENOISER_SIGNAL_INDIRECT_SPECULAR | FFX_DENOISER_SIGNAL_INDIRECT_DIFFUSE)
+: FFX_DENOISER_SIGNAL_INDIRECT_SPECULAR;
+_denoiserCtxDesc =
+{
+.header =
+{
+.type = FFX_API_CREATE_CONTEXT_DESC_TYPE_DENOISER,
+.pNext = &backendDesc.header
+},
+.version = FFX_DENOISER_VERSION,
+.maxRenderSize = { RenderWidth(), RenderHeight() },
+.signalFlags = sigFlags,
+.checkerboardSignalFlags = 0,
+.flags = 0
+};
 #ifdef _DEBUG
-    LOG_INFO("Debug checking enabled for denoiser!");
-    _denoiserCtxDesc.flags |= FFX_DENOISER_ENABLE_DEBUGGING;
+LOG_INFO("Debug checking enabled for denoiser!");
+_denoiserCtxDesc.flags |= FFX_DENOISER_ENABLE_DEBUGGING;
 #endif
-
-    // Create the denoiser context
-    {   
-        ScopedSkipHeapCapture skipHeapCapture {};
-        auto ret = FfxApiProxy::D3D12_CreateContext(&_pDenoiserCtx, &_denoiserCtxDesc.header, NULL);
-
-        if (ret != FFX_API_RETURN_OK)
-        {
-            LOG_ERROR("_denoiserCtx error: {0}", FfxApiProxy::ReturnCodeToString(ret));
-            return false;
-        }
-    }
-
-    // Query default settings
-    SetDefaultConfiguration();
-
-    // Create DLSS-RR to FSR-RR input converter
-    FSRDConvShader = std::make_unique<FSRDPreprocessor_Dx12>("FSRD Converter", Device, _isMode2);
-
-    if (!FSRDConvShader->IsInit())
-        return false;
-
-    if (!FSRDConvShader->SetMaxRenderSize(_denoiserCtxDesc.maxRenderSize.width, _denoiserCtxDesc.maxRenderSize.height))
-        return false;
-
-    return true;
-}
-
-bool FSRDFeatureDx12::QueryDenoiserVersions() 
 {
-    ScopedSkipSpoofing skipSpoofing {};
-    auto& state = State::Instance();
-
-    // Get version count
-    uint64_t versionCount = 0;
-    ffxQueryDescGetVersions queryVersionsDesc = 
-    { 
-        .header = { .type = FFX_API_QUERY_DESC_TYPE_GET_VERSIONS },
-        .createDescType = FFX_API_EFFECT_ID_DENOISER,
-        .device = Device,
-        .outputCount = &versionCount
-    };
-    FfxApiProxy::D3D12_Query(nullptr, &queryVersionsDesc.header);
-
-    state.ffxDenoiserVersionIds.resize(versionCount);
-    state.ffxDenoiserVersionNames.resize(versionCount);
-
-    state.ffxDenoiserDebugModes.clear();
-    state.ffxDenoiserDebugModeNames.clear();
-
-    for (const auto& mode : kDebugModes)
-    {
-        state.ffxDenoiserDebugModes.push_back(mode.second);
-        state.ffxDenoiserDebugModeNames.emplace(mode.second, mode.first);
-    }
-
-    if (versionCount == 0)
-    {
-        LOG_ERROR("No FSR-RR denoisers were found.");
-        return false;
-    }
-    else
-        LOG_DEBUG("Found {} versions of FSR-RR", versionCount);
-
-    LOG_DEBUG("Initialising FSR denoiser context");
-
-    // Get version IDs
-    queryVersionsDesc.versionIds = state.ffxDenoiserVersionIds.data();
-    queryVersionsDesc.versionNames = state.ffxDenoiserVersionNames.data();
-    FfxApiProxy::D3D12_Query(nullptr, &queryVersionsDesc.header);
-
-    return true;
-}
-
-void FSRDFeatureDx12::DestroyDenoiserContext() 
+ScopedSkipHeapCapture skipHeapCapture {};
+auto ret = FfxApiProxy::D3D12_CreateContext(&_pDenoiserCtx, &_denoiserCtxDesc.header, NULL);
+if (ret != FFX_API_RETURN_OK)
 {
-    if (_pDenoiserCtx != nullptr)
-        FfxApiProxy::D3D12_DestroyContext(&_pDenoiserCtx, nullptr);
+LOG_ERROR("_denoiserCtx error: {0}", FfxApiProxy::ReturnCodeToString(ret));
+return false;
 }
-
-void FSRDFeatureDx12::UpdateSize() 
+}
+SetDefaultConfiguration();
+FSRDConvShader = std::make_unique<FSRDPreprocessor_Dx12>("FSRD Converter", Device, _isMode2);
+if (!FSRDConvShader->IsInit())
+return false;
+if (!FSRDConvShader->SetMaxRenderSize(_denoiserCtxDesc.maxRenderSize.width, _denoiserCtxDesc.maxRenderSize.height))
+return false;
+return true;
+}
+bool FSRDFeatureDx12::QueryDenoiserVersions()
 {
-    // FSR-RR doesn't currently have proper DRS support. The example implementation 
-    // reinits on resolution change as well.
-    const bool needsReInit = 
-        _denoiserCtxDesc.maxRenderSize.width != RenderWidth() ||
-        _denoiserCtxDesc.maxRenderSize.height != RenderHeight();
-
-    if (needsReInit)
-    {
-        LOG_INFO(
-            "Reinitializing FSR-RR for resolution change. "
-            "Previous: {} x {}, New: {} x {}",
-            _denoiserCtxDesc.maxRenderSize.width, _denoiserCtxDesc.maxRenderSize.height,
-            RenderWidth(), RenderHeight());
-
-        DestroyDenoiserContext();
-        CreateDenoiserContext();
-    }
-}
-
-bool FSRDFeatureDx12::Evaluate(ID3D12GraphicsCommandList* InCommandList, NVSDK_NGX_Parameter* InParameters) 
+ScopedSkipSpoofing skipSpoofing {};
+auto& state = State::Instance();
+uint64_t versionCount = 0;
+ffxQueryDescGetVersions queryVersionsDesc =
 {
-    LOG_FUNC();
-
-    if (!IsInited())
-        return false;
-
-    auto& state = State::Instance();
-    auto& cfg = *Config::Instance();
-    const auto& inParams = *InParameters;
-
-    UpdateSize();
-
-    const auto dbgMode = static_cast<DebugModes>(cfg.FfxDenoiserDebugMode.value_or_default());
-    const bool isDebugVis = (uint32_t)dbgMode & (uint32_t) DebugModes::ConversionDebug;
-    const bool isDebugComp = ((uint64_t)dbgMode & (uint64_t)DebugModes::CompositionDebug);
-    const bool isFfxDebug = dbgMode == DebugModes::FfxDebug;
-    const bool hasAnyDebug = (dbgMode != DebugModes::None);
-
-    // Denoise is bypassed if we are debugging something OTHER than the final outputs
-    const bool isDenoiseBypassed = !isFfxDebug && !isDebugComp && 
-        hasAnyDebug && dbgMode != DebugModes::DenoiserOutput && dbgMode != DebugModes::UpscalerBypass;
-
-    // Upscale is bypassed if we are in a debug mode that isn't the DenoiserBypass (final raw)
-    const bool isUpscaleBypassed = hasAnyDebug && dbgMode != DebugModes::DenoiserBypass;
-
-    // Validate helper features
-    if (!RCAS->IsInit())
-        cfg.RcasEnabled.set_volatile_value(false);
-    if (!OutputScaler->IsInit())
-        cfg.OutputScalingEnabled.set_volatile_value(false);
-
-    _isInReset = false;
-
-    if (uint32_t value = 0; inParams.Get(NVSDK_NGX_Parameter_Reset, &value) == NVSDK_NGX_Result_Success)
-        _isInReset = value > 0;
-
-    // Denoiser start
-    ffxDispatchDescDenoiserInput1Signal mode1Signal = {};
-    ffxDispatchDescDenoiserInput2Signals mode2Signal = {};
-    ffxDispatchDescDenoiser denoiserDesc = {};
-    bool isDenoiserReady = false;
-
-    // Pull configuration and input buffers for DLSS-RR from the param table, convert and 
-    // repack input buffers into intermediate FSR-RR input buffers, and configure descriptors.
-    if (_isMode2)
-    {
-        if (!PrepareDenoiserInput(InCommandList, *InParameters, denoiserDesc, mode2Signal))
-            return false;
-    }
-    else
-    {
-        if (!PrepareDenoiserInput(InCommandList, *InParameters, denoiserDesc, mode1Signal))
-            return false;
-    }
-
-    // Dispatch denoiser
-    if (!isDenoiseBypassed)
-    {
-        ffxDispatchDescDenoiserDebugView dispatchDebugView = {};
-
-        if (isFfxDebug)
-        {
-            ffxDispatchDescHeader* signalHeader = denoiserDesc.header.pNext;
-            signalHeader->pNext = &dispatchDebugView.header;
-
-            ID3D12Resource* dstTex;
-            TryGetLoggedResource(inParams, NVSDK_NGX_Parameter_Output, dstTex);
-
-            dispatchDebugView = 
-            { 
-                .header = { .type = FFX_API_DISPATCH_DESC_DEBUG_VIEW_TYPE_DENOISER }, 
-                .output = ffxApiGetResourceDX12(dstTex, FFX_API_RESOURCE_STATE_UNORDERED_ACCESS),
-                .outputSize = { TargetWidth(), TargetHeight() },
-                .mode = FFX_API_DENOISER_DEBUG_VIEW_MODE_OVERVIEW,
-                .viewportIndex = 0
-            };
-        }
-
-        isDenoiserReady = DispatchDenoiser(InCommandList, denoiserDesc);
-
-        if (!isDenoiserReady)
-            return false;
-
-        // Compose denoised signals
-        FSRDCompDesc compDesc = 
-        { 
-            .DstTexSize = _convDesc.RenderSize,
-            .CorrelationBias = cfg.FfxDenoiserCorrelationBias.value_or_default(),
-            .Flags = (uint32_t)GetCompDebugFlags(dbgMode)
-        };
-
-        TryGetNGXVoidPointer(inParams, NVSDK_NGX_Parameter_Color, compDesc.InRawColor);
-        TryGetNGXVoidPointer(inParams, NVSDK_NGX_Parameter_DLSSD_ColorBeforeParticles, compDesc.InColorBeforeParticles);
-
-        if (!isFfxDebug && !FSRDConvShader->DispatchComposition(InCommandList, compDesc))
-            return false;
-
-        isDenoiserReady = true;
-    }
-
-    // Upscaler start
-    if (!isUpscaleBypassed)
-    {
-        ffxDispatchDescUpscale upscalerDesc = {};
-
-        if (!PrepareUpscalerInput(InCommandList, inParams, upscalerDesc))
-            return false;
-
-        // Override upscaler config
-        if (isDenoiserReady)
-        {
-            upscalerDesc.color = ffxApiGetResourceDX12(FSRDConvShader->GetCompositionOutput());
-            upscalerDesc.cameraFovAngleVertical = denoiserDesc.cameraFovAngleVertical;
-            upscalerDesc.frameTimeDelta = denoiserDesc.deltaTime;
-        }
-
-        // Sets optional, configurable resource barriers
-        FSR31FeatureDx12::SetConfigurableBarriers(InCommandList);
-
-        bool isUpscalerReady = DispatchUpscaler(InCommandList, upscalerDesc);
-
-        // Post-Process
-        if (isUpscalerReady)
-            PostProcess(InCommandList, inParams, upscalerDesc);
-
-        // Cleanup
-        FSR31FeatureDx12::ResetConfigurableBarriers(InCommandList);
-    }
-    else if (!isFfxDebug) // Debug visualization
-    {
-        ID3D12Resource* srcTex = nullptr;
-
-        if (dbgMode == DebugModes::DlssColorBeforeParticles)
-            TryGetNGXVoidPointer(inParams, NVSDK_NGX_Parameter_DLSSD_ColorBeforeParticles, srcTex);
-        else if (dbgMode == DebugModes::DlssColorBeforeTransparency)
-            TryGetNGXVoidPointer(inParams, NVSDK_NGX_Parameter_DLSSD_ColorBeforeTransparency, srcTex);
-        else if (dbgMode == DebugModes::DlssTransparencyLayer)
-            TryGetNGXVoidPointer(inParams, NVSDK_NGX_Parameter_DLSS_TransparencyLayer, srcTex);
-        else if (dbgMode == DebugModes::DlssBias)
-            TryGetNGXVoidPointer(inParams, NVSDK_NGX_Parameter_DLSS_Input_Bias_Current_Color_Mask, srcTex);
-        else if (dbgMode == DebugModes::RawColor)
-            TryGetNGXVoidPointer(inParams, NVSDK_NGX_Parameter_Color, srcTex);
-        else if (isDebugVis)
-        {
-            if (_isMode2)
-                srcTex = GetD3D12ResFromFFX(mode2Signal.specularRadiance.input);
-            else
-                srcTex = GetD3D12ResFromFFX(mode1Signal.radiance.input);
-        }
-        else
-            srcTex = FSRDConvShader->GetCompositionOutput();
-
-        ID3D12Resource* dstTex;
-
-        if (!srcTex || !TryGetLoggedResource(inParams, NVSDK_NGX_Parameter_Output, dstTex))
-        {
-            _frameCount++;
-            return true;
-        }
-
-        FSRDConvShader->Blit(InCommandList, srcTex, dstTex);
-    }
-
-    _frameCount++;
-    return isDenoiserReady || isDenoiseBypassed;
-}
-
-template <typename SignalDescT>
-bool FSRDFeatureDx12::PrepareDenoiserInput(ID3D12GraphicsCommandList* InCommandList, const NVSDK_NGX_Parameter& inParams,
-    ffxDispatchDescDenoiser& dispatchDesc, SignalDescT& signalDesc)
+.header = { .type = FFX_API_QUERY_DESC_TYPE_GET_VERSIONS },
+.createDescType = FFX_API_EFFECT_ID_DENOISER,
+.device = Device,
+.outputCount = &versionCount
+};
+FfxApiProxy::D3D12_Query(nullptr, &queryVersionsDesc.header);
+state.ffxDenoiserVersionIds.resize(versionCount);
+state.ffxDenoiserVersionNames.resize(versionCount);
+state.ffxDenoiserDebugModes.clear();
+state.ffxDenoiserDebugModeNames.clear();
+for (const auto& mode : kDebugModes)
 {
-    const auto& cfg = *Config::Instance(); 
-    const auto& slData = State::Instance().slLastConstants;
-
-    // Gather DLSS-RR input buffers for conversion and repacking for FSR-RR
-    if (!PrepareDenoiseConvInput(inParams))
-        return false;   
-
-    if (!ConvertDenoiserBuffers(InCommandList))
-        return false;
-
-    // Camera matrix - translation and rotation, from viewMatrix^-1
-    const XMFLOAT3 camPos = GetFloat3Column(_invViewMatrix, 3);
-    const XMVECTOR right = XMVector3Normalize(GetColumn(_invViewMatrix, 0));
-    const XMVECTOR up = XMVector3Normalize(GetColumn(_invViewMatrix, 1));
-
-    // FSR-RR requires left handed view matrices
-    XMVECTOR forward = XMVector3Normalize(GetColumn(_invViewMatrix, 2));
-    forward *= _isRightHanded ? -1.0f : 1.0f;
-
-    // Pack dispatch configuration
-    dispatchDesc = 
-    {
-        .commandList = InCommandList,
-        .motionVectorScale = { 1.0f, 1.0f, 1.0f },
-        // Camera movement since last frame (PreviousPosition - CurrentPosition)
-        .cameraPositionDelta = { (_lastCamPos.x - camPos.x), (_lastCamPos.y - camPos.y), (_lastCamPos.z - camPos.z) },
-        .cameraRight = GetFloat3FFX(right),
-        .cameraUp = GetFloat3FFX(up),
-        .cameraForward = GetFloat3FFX(forward),
-        .cameraAspectRatio = GetAspectRatioFromProjectionMatrix(_projMatrix),
-        .cameraNear = _convDesc.NearPlane,
-        .cameraFar = _convDesc.FarPlane,
-        .cameraFovAngleVertical = GetVertFovFromProjectionMatrixRad(_projMatrix),
-        .renderSize = { RenderWidth(), RenderHeight() }, 
-        .frameIndex = (uint32_t)_frameCount,
-        .flags = FFX_DENOISER_DISPATCH_NON_GAMMA_ALBEDO
-    };
-
-    // Populate resources and link signal header
-    FSRDConvShader->GetSignal(signalDesc, dispatchDesc);
-    
-    if (_isInReset)
-        dispatchDesc.flags |= FFX_DENOISER_DISPATCH_RESET;
-
-    // Update camera position for next frame
-    _lastCamPos = camPos;
-
-    if (!TryGetToggleableNGXParam(inParams, OptiKeys::FSR_FrameTimeDelta, cfg.FsrUseFsrInputValues, dispatchDesc.deltaTime))
-    {
-        if (inParams.Get(NVSDK_NGX_Parameter_FrameTimeDeltaInMsec, &dispatchDesc.deltaTime) !=
-                NVSDK_NGX_Result_Success || dispatchDesc.deltaTime < 1.0f)
-        {
-            dispatchDesc.deltaTime = (float)GetDeltaTime();
-        }
-    }
-
-    // Motion Vector Scaling
-    // Scaling must result in UV space vectors, unlike FSR/DLSS pixel space vectors
-    float MVScaleX = 1.0f, MVScaleY = 1.0f;
-
-    if (inParams.Get(NVSDK_NGX_Parameter_MV_Scale_X, &MVScaleX) == NVSDK_NGX_Result_Success &&
-        inParams.Get(NVSDK_NGX_Parameter_MV_Scale_Y, &MVScaleY) == NVSDK_NGX_Result_Success)
-    {
-        dispatchDesc.motionVectorScale.x = MVScaleX / dispatchDesc.renderSize.width;
-        dispatchDesc.motionVectorScale.y = MVScaleY / dispatchDesc.renderSize.height;
-    }
-
-    float jitterX = 0.0f, jitterY = 0.0f;
-    inParams.Get(NVSDK_NGX_Parameter_Jitter_Offset_X, &jitterX);
-    inParams.Get(NVSDK_NGX_Parameter_Jitter_Offset_Y, &jitterY);
-
-    // Convert from pixel to NDC jitter. Inline AMD docs incorrectly claim this is "expressed in screen pixels".
-    // The RR 1.0 and 1.1 reference implementations use NDC jitter. Fucking clowns.
-    dispatchDesc.jitterOffsets.x = 2.0f * (jitterX / (float) RenderWidth());
-    dispatchDesc.jitterOffsets.y = -2.0f * (jitterY / (float) RenderHeight());
-
-    LOG_DEBUG("Jitter NDC [{:.6f}, {:.6f}]", dispatchDesc.jitterOffsets.x, dispatchDesc.jitterOffsets.y);
-
-    return true;
+state.ffxDenoiserDebugModes.push_back(mode.second);
+state.ffxDenoiserDebugModeNames.emplace(mode.second, mode.first);
 }
-
+if (versionCount == 0)
+{
+LOG_ERROR("No FSR-RR denoisers were found.");
+return false;
+}
+else
+LOG_DEBUG("Found {} versions of FSR-RR", versionCount);
+LOG_DEBUG("Initialising FSR denoiser context");
+queryVersionsDesc.versionIds = state.ffxDenoiserVersionIds.data();
+queryVersionsDesc.versionNames = state.ffxDenoiserVersionNames.data();
+FfxApiProxy::D3D12_Query(nullptr, &queryVersionsDesc.header);
+return true;
+}
+void FSRDFeatureDx12::DestroyDenoiserContext()
+{
+if (_pDenoiserCtx != nullptr)
+FfxApiProxy::D3D12_DestroyContext(&_pDenoiserCtx, nullptr);
+}
+void FSRDFeatureDx12::UpdateSize()
+{
+const bool needsReInit =
+_denoiserCtxDesc.maxRenderSize.width != RenderWidth() ||
+_denoiserCtxDesc.maxRenderSize.height != RenderHeight();
+if (needsReInit)
+{
+LOG_INFO(
+"Reinitializing FSR-RR for resolution change. "
+"Previous: {} x {}, New: {} x {}",
+_denoiserCtxDesc.maxRenderSize.width, _denoiserCtxDesc.maxRenderSize.height,
+RenderWidth(), RenderHeight());
+DestroyDenoiserContext();
+CreateDenoiserContext();
+}
+}
+bool FSRDFeatureDx12::Evaluate(ID3D12GraphicsCommandList* InCommandList, NVSDK_NGX_Parameter* InParameters)
+{
+LOG_FUNC();
+if (!IsInited())
+return false;
+auto& state = State::Instance();
+auto& cfg = *Config::Instance();
+const auto& inParams = *InParameters;
+UpdateSize();
+const auto dbgMode = static_cast(cfg.FfxDenoiserDebugMode.value_or_default());
+const bool isDebugVis = (uint32_t)dbgMode & (uint32_t) DebugModes::ConversionDebug;
+const bool isDebugComp = ((uint64_t)dbgMode & (uint64_t)DebugModes::CompositionDebug);
+const bool isFfxDebug = dbgMode == DebugModes::FfxDebug;
+const bool hasAnyDebug = (dbgMode != DebugModes::None);
+const bool isDenoiseBypassed = !isFfxDebug && !isDebugComp &&
+hasAnyDebug && dbgMode != DebugModes::DenoiserOutput && dbgMode != DebugModes::UpscalerBypass;
+const bool isUpscaleBypassed = hasAnyDebug && dbgMode != DebugModes::DenoiserBypass;
+if (!RCAS->IsInit())
+cfg.RcasEnabled.set_volatile_value(false);
+if (!OutputScaler->IsInit())
+cfg.OutputScalingEnabled.set_volatile_value(false);
+_isInReset = false;
+if (uint32_t value = 0; inParams.Get(NVSDK_NGX_Parameter_Reset, &value) == NVSDK_NGX_Result_Success)
+_isInReset = value > 0;
+ffxDispatchDescDenoiserIndirectSpecular specSignal = {};
+ffxDispatchDescDenoiserIndirectDiffuse diffSignal = {};
+ffxDispatchDescDenoiser denoiserDesc = {};
+bool isDenoiserReady = false;
+if (!PrepareDenoiserInput121(InCommandList, *InParameters, denoiserDesc, specSignal, diffSignal))
+return false;
+if (!isDenoiseBypassed)
+{
+ffxDispatchDescDenoiserDebugView dispatchDebugView = {};
+if (isFfxDebug)
+{
+ffxDispatchDescHeader* lastHeader = _isMode2 ? &diffSignal.header : &specSignal.header;
+lastHeader->pNext = &dispatchDebugView.header;
+ID3D12Resource* dstTex;
+TryGetLoggedResource(inParams, NVSDK_NGX_Parameter_Output, dstTex);
+dispatchDebugView =
+{
+.header = { .type = FFX_API_DISPATCH_DESC_TYPE_DENOISER_DEBUG_VIEW },
+.output = ffxApiGetResourceDX12(dstTex, FFX_API_RESOURCE_STATE_UNORDERED_ACCESS),
+.outputSize = { TargetWidth(), TargetHeight() },
+.mode = FFX_API_DENOISER_DEBUG_VIEW_MODE_OVERVIEW,
+.viewportIndex = 0
+};
+}
+isDenoiserReady = DispatchDenoiser(InCommandList, denoiserDesc);
+if (!isDenoiserReady)
+return false;
+FSRDCompDesc compDesc =
+{
+.DstTexSize = _convDesc.RenderSize,
+.CorrelationBias = cfg.FfxDenoiserCorrelationBias.value_or_default(),
+.Flags = (uint32_t)GetCompDebugFlags(dbgMode)
+};
+TryGetNGXVoidPointer(inParams, NVSDK_NGX_Parameter_Color, compDesc.InRawColor);
+TryGetNGXVoidPointer(inParams, NVSDK_NGX_Parameter_DLSSD_ColorBeforeParticles, compDesc.InColorBeforeParticles);
+if (!isFfxDebug && !FSRDConvShader->DispatchComposition(InCommandList, compDesc))
+return false;
+isDenoiserReady = true;
+}
+if (!isUpscaleBypassed)
+{
+ffxDispatchDescUpscale upscalerDesc = {};
+if (!PrepareUpscalerInput(InCommandList, inParams, upscalerDesc))
+return false;
+if (isDenoiserReady)
+{
+upscalerDesc.color = ffxApiGetResourceDX12(FSRDConvShader->GetCompositionOutput());
+upscalerDesc.cameraFovAngleVertical = GetVertFovFromProjectionMatrixRad(_projMatrix);
+upscalerDesc.frameTimeDelta = (float)GetDeltaTime();
+}
+FSR31FeatureDx12::SetConfigurableBarriers(InCommandList);
+bool isUpscalerReady = DispatchUpscaler(InCommandList, upscalerDesc);
+if (isUpscalerReady)
+PostProcess(InCommandList, inParams, upscalerDesc);
+FSR31FeatureDx12::ResetConfigurableBarriers(InCommandList);
+}
+else if (!isFfxDebug)
+{
+ID3D12Resource* srcTex = nullptr;
+if (dbgMode == DebugModes::DlssColorBeforeParticles)
+TryGetNGXVoidPointer(inParams, NVSDK_NGX_Parameter_DLSSD_ColorBeforeParticles, srcTex);
+else if (dbgMode == DebugModes::DlssColorBeforeTransparency)
+TryGetNGXVoidPointer(inParams, NVSDK_NGX_Parameter_DLSSD_ColorBeforeTransparency, srcTex);
+else if (dbgMode == DebugModes::DlssTransparencyLayer)
+TryGetNGXVoidPointer(inParams, NVSDK_NGX_Parameter_DLSS_TransparencyLayer, srcTex);
+else if (dbgMode == DebugModes::DlssBias)
+TryGetNGXVoidPointer(inParams, NVSDK_NGX_Parameter_DLSS_Input_Bias_Current_Color_Mask, srcTex);
+else if (dbgMode == DebugModes::RawColor)
+TryGetNGXVoidPointer(inParams, NVSDK_NGX_Parameter_Color, srcTex);
+else if (isDebugVis)
+srcTex = GetD3D12ResFromFFX(specSignal.signal.input);
+else
+srcTex = FSRDConvShader->GetCompositionOutput();
+ID3D12Resource* dstTex;
+if (!srcTex || !TryGetLoggedResource(inParams, NVSDK_NGX_Parameter_Output, dstTex))
+{
+_frameCount++;
+return true;
+}
+FSRDConvShader->Blit(InCommandList, srcTex, dstTex);
+}
+_frameCount++;
+return isDenoiserReady || isDenoiseBypassed;
+}
+bool FSRDFeatureDx12::PrepareDenoiserInput121(ID3D12GraphicsCommandList* InCommandList, const NVSDK_NGX_Parameter& inParams,
+ffxDispatchDescDenoiser& dispatchDesc, ffxDispatchDescDenoiserIndirectSpecular& specSignal, ffxDispatchDescDenoiserIndirectDiffuse& diffSignal)
+{
+const auto& cfg = *Config::Instance();
+const auto& slData = State::Instance().slLastConstants;
+if (!PrepareDenoiseConvInput(inParams))
+return false;
+if (!ConvertDenoiserBuffers(InCommandList))
+return false;
+const XMFLOAT3 camPos = GetFloat3Column(_invViewMatrix, 3);
+FfxApiMatrix4x4 ffxView = {};
+FfxApiMatrix4x4 ffxProj = {};
+memcpy(&ffxView, &_viewMatrix, sizeof(FfxApiMatrix4x4));
+memcpy(&ffxProj, &_projMatrix, sizeof(FfxApiMatrix4x4));
+dispatchDesc =
+{
+.commandList = InCommandList,
+.motionVectorScale = { 1.0f, 1.0f, 1.0f },
+.cameraPositionDelta = { (_lastCamPos.x - camPos.x), (_lastCamPos.y - camPos.y), (_lastCamPos.z - camPos.z) },
+.view = ffxView,
+.projection = ffxProj,
+.linearDepthBounds = { _convDesc.NearPlane, _convDesc.FarPlane },
+.renderSize = { RenderWidth(), RenderHeight() },
+.frameIndex = (uint32_t)_frameCount,
+.flags = FFX_DENOISER_DISPATCH_NON_ENCODED_ALBEDO
+};
+FSRDConvShader->GetSignal121(specSignal, diffSignal, dispatchDesc, _isMode2);
+if (_isInReset)
+dispatchDesc.flags |= FFX_DENOISER_DISPATCH_RESET;
+_lastCamPos = camPos;
+float MVScaleX = 1.0f, MVScaleY = 1.0f;
+if (inParams.Get(NVSDK_NGX_Parameter_MV_Scale_X, &MVScaleX) == NVSDK_NGX_Result_Success &&
+inParams.Get(NVSDK_NGX_Parameter_MV_Scale_Y, &MVScaleY) == NVSDK_NGX_Result_Success)
+{
+dispatchDesc.motionVectorScale.x = MVScaleX / dispatchDesc.renderSize.width;
+dispatchDesc.motionVectorScale.y = MVScaleY / dispatchDesc.renderSize.height;
+}
+float jitterX = 0.0f, jitterY = 0.0f;
+inParams.Get(NVSDK_NGX_Parameter_Jitter_Offset_X, &jitterX);
+inParams.Get(NVSDK_NGX_Parameter_Jitter_Offset_Y, &jitterY);
+dispatchDesc.jitterOffsets.x = 2.0f * (jitterX / (float) RenderWidth());
+dispatchDesc.jitterOffsets.y = -2.0f * (jitterY / (float) RenderHeight());
+return true;
+}
 bool FSRDFeatureDx12::PrepareDenoiseConvInput(const NVSDK_NGX_Parameter& inParams)
 {
-    const auto& slData = State::Instance().slLastConstants;
-
-    // Gather DLSS-RR input buffers for conversion and repacking for FSR-RR
-    bool isReady = true;
-
-    // Standard TSR buffers
-    if (!TryGetLoggedResource(inParams, NVSDK_NGX_Parameter_Color, _convDesc.Resources.InColor))
-        isReady = false;
-    if (!TryGetLoggedResource(inParams, NVSDK_NGX_Parameter_MotionVectors, _convDesc.Resources.InMotionVectors))
-        isReady = false;
-    if (!TryGetLoggedResource(inParams, NVSDK_NGX_Parameter_Depth, _convDesc.Resources.InDepth) && LowResMV())
-        isReady = false;
-
-    // DLSSD-specific buffers
-    if (!TryGetLoggedResource(inParams, NVSDK_NGX_Parameter_GBuffer_Normals, _convDesc.Resources.InNormals))
-        isReady = false;
-
-    // If roughness is not packed into normals, then this texture is mandatory.
-    // This value should be available in one of these two buffers in any DLSS-RR implementation.
-    if (!s_isRoughnessPacked && !TryGetLoggedResource(inParams, NVSDK_NGX_Parameter_GBuffer_Roughness, _convDesc.Resources.InRoughness))
-    {
-        LOG_WARN("Expected unpacked roughness buffer from DLSS-RR. Defaulting to packed roughness...");
-        s_isRoughnessPacked = true;
-    }
-
-    if (!TryGetLoggedResource(inParams, NVSDK_NGX_Parameter_DiffuseAlbedo, _convDesc.Resources.InDiffAlbedo))
-        isReady = false;
-
-    if (!TryGetLoggedResource(inParams, NVSDK_NGX_Parameter_SpecularAlbedo, _convDesc.Resources.InSpecAlbedo))
-        isReady = false;
-
-    TryGetNGXVoidPointer(inParams, NVSDK_NGX_Parameter_DLSS_Input_Bias_Current_Color_Mask, _convDesc.Resources.InBiasMask);
-
-    // Optional. Specular hit distance can be used with mode-2 denoising to track movement inside reflections, 
-    // in addition to primary motion tracking for the surface and camera.
-    TryGetLoggedResource(inParams, NVSDK_NGX_Parameter_DLSSD_SpecularHitDistance, _convDesc.Resources.InSpecHitDist);
-    
-    // Get DLSSD matrices and derive related values
-    // World to view/camera space (V)
-    _prevViewMatrix = _viewMatrix;
-    _viewMatrix = {};
-
-    if (!TryGetNGXMatrix(inParams, NVSDK_NGX_Parameter_DLSS_WORLD_TO_VIEW_MATRIX, _viewMatrix))
-    {
-        if (StreamlineHooks::isSetConstantsHooked())
-        {
-            SetColumn(XMLoadFloat3((XMFLOAT3*) &slData.cameraRight), 0, _invViewMatrix);
-            SetColumn(XMLoadFloat3((XMFLOAT3*) &slData.cameraUp), 1, _invViewMatrix);
-            SetColumn(XMLoadFloat3((XMFLOAT3*) &slData.cameraFwd), 2, _invViewMatrix);
-            SetColumn(XMLoadFloat3((XMFLOAT3*) &slData.cameraPos), 3, _invViewMatrix);
-            _invViewMatrix.r[3].m128_f32[3] = 1.0f;
-
-            _viewMatrix = XMMatrixInverse(nullptr, _invViewMatrix);
-        }
-        else
-        {
-            LOG_ERROR("View matrix missing! Denoiser not ready.");
-            isReady = false;
-        }
-    }
-    else
-    {
-        // Camera rotation and position
-        _invViewMatrix = XMMatrixInverse(nullptr, _viewMatrix);
-    }
-
-    // Perspective projection matrix (P)
-    _projMatrix = {};
-
-    if (!TryGetNGXMatrix(inParams, NVSDK_NGX_Parameter_DLSS_VIEW_TO_CLIP_MATRIX, _projMatrix))
-    {
-        if (StreamlineHooks::isSetConstantsHooked())
-        {
-            if (slData.cameraFOV != sl::INVALID_FLOAT && slData.cameraNear != slData.cameraFar)
-            {
-                // These measurements are supposed to be in radians, but some titles supply degrees.
-                // Valid FOV in radians never exceeds PI. Realistic FOV in degrees is basically never in the single
-                // digits.
-                const float fov = (slData.cameraFOV < 4.0f) ? slData.cameraFOV : GetRadiansFromDeg(slData.cameraFOV);
-                const float nearPlane = slData.cameraNear;
-                const float farPlane = slData.cameraFar;
-                _isRightHanded = slData.cameraViewToClip[2].w < 0.0f;
-
-                // Actual SL view to clip matrix isn't reliable. This is harder to fuck up.
-                if (_isRightHanded)
-                    _projMatrix = XMMatrixPerspectiveFovRH(fov, slData.cameraAspectRatio, nearPlane, farPlane);
-                else
-                    _projMatrix = XMMatrixPerspectiveFovLH(fov, slData.cameraAspectRatio, nearPlane, farPlane);
-
-                _projMatrix = XMMatrixTranspose(_projMatrix);
-            }
-        }
-        else
-        {
-            LOG_ERROR("Projection matrix missing! Denoiser not ready.");
-            isReady = false;
-        }
-    }
-
-    return isReady;
+const auto& slData = State::Instance().slLastConstants;
+bool isReady = true;
+if (!TryGetLoggedResource(inParams, NVSDK_NGX_Parameter_Color, _convDesc.Resources.InColor))
+isReady = false;
+if (!TryGetLoggedResource(inParams, NVSDK_NGX_Parameter_MotionVectors, _convDesc.Resources.InMotionVectors))
+isReady = false;
+if (!TryGetLoggedResource(inParams, NVSDK_NGX_Parameter_Depth, _convDesc.Resources.InDepth) && LowResMV())
+isReady = false;
+if (!TryGetLoggedResource(inParams, NVSDK_NGX_Parameter_GBuffer_Normals, _convDesc.Resources.InNormals))
+isReady = false;
+if (!s_isRoughnessPacked && !TryGetLoggedResource(inParams, NVSDK_NGX_Parameter_GBuffer_Roughness, _convDesc.Resources.InRoughness))
+{
+LOG_WARN("Expected unpacked roughness buffer from DLSS-RR. Defaulting to packed roughness...");
+s_isRoughnessPacked = true;
 }
-
+if (!TryGetLoggedResource(inParams, NVSDK_NGX_Parameter_DiffuseAlbedo, _convDesc.Resources.InDiffAlbedo))
+isReady = false;
+if (!TryGetLoggedResource(inParams, NVSDK_NGX_Parameter_SpecularAlbedo, _convDesc.Resources.InSpecAlbedo))
+isReady = false;
+TryGetNGXVoidPointer(inParams, NVSDK_NGX_Parameter_DLSS_Input_Bias_Current_Color_Mask, _convDesc.Resources.InBiasMask);
+TryGetLoggedResource(inParams, NVSDK_NGX_Parameter_DLSSD_SpecularHitDistance, _convDesc.Resources.InSpecHitDist);
+_prevViewMatrix = _viewMatrix;
+_viewMatrix = {};
+if (!TryGetNGXMatrix(inParams, NVSDK_NGX_Parameter_DLSS_WORLD_TO_VIEW_MATRIX, _viewMatrix))
+{
+if (StreamlineHooks::isSetConstantsHooked())
+{
+SetColumn(XMLoadFloat3((XMFLOAT3*) &slData.cameraRight), 0, _invViewMatrix);
+SetColumn(XMLoadFloat3((XMFLOAT3*) &slData.cameraUp), 1, _invViewMatrix);
+SetColumn(XMLoadFloat3((XMFLOAT3*) &slData.cameraFwd), 2, _invViewMatrix);
+SetColumn(XMLoadFloat3((XMFLOAT3*) &slData.cameraPos), 3, _invViewMatrix);
+_invViewMatrix.r[3].m128_f32[3] = 1.0f;
+_viewMatrix = XMMatrixInverse(nullptr, _invViewMatrix);
+}
+else
+{
+LOG_ERROR("View matrix missing! Denoiser not ready.");
+isReady = false;
+}
+}
+else
+{
+_invViewMatrix = XMMatrixInverse(nullptr, _viewMatrix);
+}
+_projMatrix = {};
+if (!TryGetNGXMatrix(inParams, NVSDK_NGX_Parameter_DLSS_VIEW_TO_CLIP_MATRIX, _projMatrix))
+{
+if (StreamlineHooks::isSetConstantsHooked())
+{
+if (slData.cameraFOV != sl::INVALID_FLOAT && slData.cameraNear != slData.cameraFar)
+{
+const float fov = (slData.cameraFOV < 4.0f) ? slData.cameraFOV : GetRadiansFromDeg(slData.cameraFOV);
+const float nearPlane = slData.cameraNear;
+const float farPlane = slData.cameraFar;
+_isRightHanded = slData.cameraViewToClip[2].w < 0.0f;
+if (_isRightHanded)
+_projMatrix = XMMatrixPerspectiveFovRH(fov, slData.cameraAspectRatio, nearPlane, farPlane);
+else
+_projMatrix = XMMatrixPerspectiveFovLH(fov, slData.cameraAspectRatio, nearPlane, farPlane);
+_projMatrix = XMMatrixTranspose(_projMatrix);
+}
+}
+else
+{
+LOG_ERROR("Projection matrix missing! Denoiser not ready.");
+isReady = false;
+}
+}
+return isReady;
+}
 bool FSRDFeatureDx12::ConvertDenoiserBuffers(ID3D12GraphicsCommandList* InCommandList)
 {
-    const uint32_t dbgMode = (uint32_t)Config::Instance()->FfxDenoiserDebugMode.value_or_default(); 
-    const auto& cfg = *Config::Instance(); 
-    const auto& slData = State::Instance().slLastConstants;
-
-    // Prepare input converter
-    _convDesc.RenderSize = 
-    { 
-        (float) RenderWidth(), (float) RenderHeight(), 
-        1.0f / (float) RenderWidth(), 1.0f / (float) RenderHeight()
-    };
-    _convDesc.Flags = (uint32_t) FSRDConvFlags::NonGammaAlbedo | (dbgMode & (uint32_t) FSRDConvFlags::DebugModeMask);
-    _convDesc.FloorIsolation = cfg.FfxDenoiserFloorIsolation.value_or_default();
-
-    if (s_isRoughnessPacked)
-        _convDesc.Flags |= (uint32_t) FSRDConvFlags::IsRoughnessPacked;
-
-    // Store in column major order for GPU
-    XMStoreFloat4x4(&_convDesc.InvViewMatrix, XMMatrixTranspose(_invViewMatrix));
-
-    // Inverse perspective projection
-    const XMMATRIX invProjMatrix = XMMatrixInverse(nullptr, _projMatrix);
-    XMStoreFloat4x4(&_convDesc.InvProjMatrix, XMMatrixTranspose(invProjMatrix));
-
-    // Previous world to view for linear depth delta
-    XMStoreFloat4x4(&_convDesc.PrevViewMatrix, XMMatrixTranspose(_prevViewMatrix));
-
-    // Near and far planes
-    //
-    // Infinite-far-plane (reverse-Z) projection matrices make A (m22) tend to 0, which is exactly what
-    // GetViewPlanes() uses to detect the infinite case. Deriving FarPlane as abs(-B/A) in that situation
-    // divides by a near-zero value, producing a huge value that is numerically unstable and can jitter
-    // slightly frame-to-frame due to floating point noise in the source matrix. Since FarPlane directly
-    // sets the cutoff used to decide whether a pixel is "valid" or "skipped" in the conversion shader,
-    // that instability caused distant geometry (walls, roofs, anything near the far end of depth range)
-    // to flicker between the two paths - producing noise and broken temporal accumulation (ghosting) on
-    // far-away surfaces specifically. Fall back to a stable, configurable far plane whenever the matrix
-    // can't give us a trustworthy one.
-    const ViewPlanes planes = GetViewPlanes(_projMatrix, DepthInverted());
-    _convDesc.NearPlane = planes.nearPlane;
-
-    const bool farPlaneIsUnstable =
-        planes.isInfinite || !std::isfinite(planes.farPlane) || planes.farPlane <= planes.nearPlane;
-
-    _convDesc.FarPlane = farPlaneIsUnstable ? Config::Instance()->FsrCameraFar.value_or_default() : planes.farPlane;
-
-    if (!s_isHWDepth)
-        _convDesc.Flags |= (uint32_t) FSRDConvFlags::IsDepthLinear;
-
-    LOG_DEBUG("Distpaching FSRD Input Converter");
-
-    // Dispatch resource converter. Outputs are automatically transitioned for reading.
-    if (!FSRDConvShader->DispatchConversion(InCommandList, _convDesc))
-        return false;
-
-    return true;
-}
-
-static bool TryUpdateOption(const CustomOptional<float>& cfgValue, float& currentValue)
+const uint32_t dbgMode = (uint32_t)Config::Instance()->FfxDenoiserDebugMode.value_or_default();
+const auto& cfg = *Config::Instance();
+_convDesc.RenderSize =
 {
-    if (cfgValue.value_or_default() != currentValue)
-    {
-        currentValue = cfgValue.value_or_default();
-        return true;
-    }
-    else
-        return false;
+(float) RenderWidth(), (float) RenderHeight(),
+1.0f / (float) RenderWidth(), 1.0f / (float) RenderHeight()
+};
+_convDesc.Flags = (uint32_t) FSRDConvFlags::NonGammaAlbedo | (dbgMode & (uint32_t) FSRDConvFlags::DebugModeMask);
+_convDesc.FloorIsolation = cfg.FfxDenoiserFloorIsolation.value_or_default();
+if (s_isRoughnessPacked)
+_convDesc.Flags |= (uint32_t) FSRDConvFlags::IsRoughnessPacked;
+XMStoreFloat4x4(&_convDesc.InvViewMatrix, XMMatrixTranspose(_invViewMatrix));
+const XMMATRIX invProjMatrix = XMMatrixInverse(nullptr, _projMatrix);
+XMStoreFloat4x4(&_convDesc.InvProjMatrix, XMMatrixTranspose(invProjMatrix));
+XMStoreFloat4x4(&_convDesc.PrevViewMatrix, XMMatrixTranspose(_prevViewMatrix));
+const ViewPlanes planes = GetViewPlanes(_projMatrix, DepthInverted());
+_convDesc.NearPlane = planes.nearPlane;
+const bool farPlaneIsUnstable =
+planes.isInfinite || !std::isfinite(planes.farPlane) || planes.farPlane <= planes.nearPlane;
+_convDesc.FarPlane = farPlaneIsUnstable ? Config::Instance()->FsrCameraFar.value_or_default() : planes.farPlane;
+if (!s_isHWDepth)
+_convDesc.Flags |= (uint32_t) FSRDConvFlags::IsDepthLinear;
+if (!FSRDConvShader->DispatchConversion(InCommandList, _convDesc))
+return false;
+return true;
 }
-
+static bool TryUpdateOption(const CustomOptional& cfgValue, float& currentValue)
+{
+if (cfgValue.value_or_default() != currentValue)
+{
+currentValue = cfgValue.value_or_default();
+return true;
+}
+else
+return false;
+}
 bool FSRDFeatureDx12::DispatchDenoiser(ID3D12GraphicsCommandList* InCommandList,
-                                       const ffxDispatchDescDenoiser& dispatchDesc)
+const ffxDispatchDescDenoiser& dispatchDesc)
 {
-    auto& state = State::Instance();
-    const auto& cfg = *Config::Instance();
-    bool cfgChanged = false;
-
-    if (TryUpdateOption(cfg.FfxDenoiserDisocThreshold, _denoiserSettings.m_DisocclusionThreshold))
-        ApplyConfiguration(FFX_API_CONFIGURE_DENOISER_KEY_DISOCCLUSION_THRESHOLD);
-    if (TryUpdateOption(cfg.FfxDenoiserCrossBlNormStr, _denoiserSettings.m_CrossBilateralNormalStrength))
-        ApplyConfiguration(FFX_API_CONFIGURE_DENOISER_KEY_CROSS_BILATERAL_NORMAL_STRENGTH);
-    if (TryUpdateOption(cfg.FfxDenoiserStabilityBias, _denoiserSettings.m_StabilityBias))
-        ApplyConfiguration(FFX_API_CONFIGURE_DENOISER_KEY_STABILITY_BIAS);
-    if (TryUpdateOption(cfg.FfxDenoiserMaxRadiance, _denoiserSettings.m_MaxRadiance))
-        ApplyConfiguration(FFX_API_CONFIGURE_DENOISER_KEY_MAX_RADIANCE);
-    if (TryUpdateOption(cfg.FfxDenoiserRadianceClip, _denoiserSettings.m_RadianceClipStdK))
-        ApplyConfiguration(FFX_API_CONFIGURE_DENOISER_KEY_RADIANCE_CLIP_STD_K);
-    if (TryUpdateOption(cfg.FfxDenoiserGaussKernRelax, _denoiserSettings.m_GaussianKernelRelaxation))
-        ApplyConfiguration(FFX_API_CONFIGURE_DENOISER_KEY_GAUSSIAN_KERNEL_RELAXATION);
-
-    LOG_DEBUG("Dispatching FSR-RR...");
-    const ffxReturnCode_t result = FfxApiProxy::D3D12_Dispatch(&_pDenoiserCtx, &dispatchDesc.header);
-
-    if (result != FFX_API_RETURN_OK)
-    {
-        LOG_ERROR("Dispatch error: {0}", FfxApiProxy::ReturnCodeToString(result));
-
-        if (result == FFX_API_RETURN_ERROR_RUNTIME_ERROR)
-        {
-            LOG_WARN("Trying to recover by recreating the feature");
-            state.changeBackend[Handle()->Id] = true;
-        }
-
-        return false;
-    }
-
-    return true;
+auto& state = State::Instance();
+const auto& cfg = *Config::Instance();
+if (TryUpdateOption(cfg.FfxDenoiserDisocThreshold, _denoiserSettings.m_DisocclusionThreshold))
+ApplyConfiguration(FFX_API_CONFIGURE_DENOISER_KEY_DISOCCLUSION_THRESHOLD);
+if (TryUpdateOption(cfg.FfxDenoiserCrossBlNormStr, _denoiserSettings.m_CrossBilateralNormalStrength))
+ApplyConfiguration(FFX_API_CONFIGURE_DENOISER_KEY_CROSS_BILATERAL_NORMAL_STRENGTH);
+if (TryUpdateOption(cfg.FfxDenoiserStabilityBias, _denoiserSettings.m_StabilityBias))
+ApplyConfiguration(FFX_API_CONFIGURE_DENOISER_KEY_STABILITY_BIAS);
+if (TryUpdateOption(cfg.FfxDenoiserMaxRadiance, _denoiserSettings.m_MaxRadiance))
+ApplyConfiguration(FFX_API_CONFIGURE_DENOISER_KEY_MAX_RADIANCE);
+if (TryUpdateOption(cfg.FfxDenoiserRadianceClip, _denoiserSettings.m_RadianceClipStdK))
+ApplyConfiguration(FFX_API_CONFIGURE_DENOISER_KEY_RADIANCE_CLIP_STD_K);
+if (TryUpdateOption(cfg.FfxDenoiserGaussKernRelax, _denoiserSettings.m_GaussianKernelRelaxation))
+ApplyConfiguration(FFX_API_CONFIGURE_DENOISER_KEY_GAUSSIAN_KERNEL_RELAXATION);
+const ffxReturnCode_t result = FfxApiProxy::D3D12_Dispatch(&_pDenoiserCtx, &dispatchDesc.header);
+if (result != FFX_API_RETURN_OK)
+{
+LOG_ERROR("Dispatch error: {0}", FfxApiProxy::ReturnCodeToString(result));
+if (result == FFX_API_RETURN_ERROR_RUNTIME_ERROR)
+{
+LOG_WARN("Trying to recover by recreating the feature");
+state.changeBackend[Handle()->Id] = true;
 }
-
+return false;
+}
+return true;
+}
 void FSRDFeatureDx12::SetDefaultConfiguration()
 {
-    for (int i = 0; i < DenoiserConfiguration::kCount; i++)
-        SetDefaultConfiguration(DenoiserConfiguration::GetIndexKey(i));
+for (int i = 0; i < DenoiserConfiguration::kCount; i++)
+SetDefaultConfiguration(DenoiserConfiguration::GetIndexKey(i));
 }
-
 ffxReturnCode_t FSRDFeatureDx12::SetDefaultConfiguration(FfxApiConfigureDenoiserKey key)
 {
-    ffxQueryDescDenoiserGetDefaultKeyValue queryDesc = 
-    {
-        .header = { .type = FFX_API_QUERY_DESC_TYPE_DENOISER_GET_DEFAULT_KEYVALUE }, 
-        .key = (uint64_t)key, 
-        .count = 1u,
-        .data = &_denoiserSettings.GetMember(key)
-    };
-
-    const ffxReturnCode_t code = FfxApiProxy::D3D12_Query(&_pDenoiserCtx, &queryDesc.header);
-    return code;
+ffxQueryDescDenoiserGetDefaultKeyValue queryDesc =
+{
+.header = { .type = FFX_API_QUERY_DESC_TYPE_DENOISER_GET_DEFAULT_KEYVALUE },
+.key = (uint64_t)key,
+.count = 1u,
+.data = &_denoiserSettings.GetMember(key)
+};
+const ffxReturnCode_t code = FfxApiProxy::D3D12_Query(&_pDenoiserCtx, &queryDesc.header);
+return code;
 }
-
 ffxReturnCode_t FSRDFeatureDx12::ApplyConfiguration(FfxApiConfigureDenoiserKey key)
 {
-    ffxQueryDescDenoiserGetDefaultKeyValue configureDesc = 
-    {
-        .header = { .type = FFX_API_CONFIGURE_DESC_TYPE_DENOISER_KEYVALUE }, 
-        .key = (uint64_t)key, 
-        .count = 1u,
-        .data = &_denoiserSettings.GetMember(key)
-    };
-
-    const ffxReturnCode_t code = FfxApiProxy::D3D12_Configure(&_pDenoiserCtx, &configureDesc.header);
-    return code;
+ffxConfigureDescDenoiserKeyValue configureDesc =
+{
+.header = { .type = FFX_API_CONFIGURE_DESC_TYPE_DENOISER_KEYVALUE },
+.key = (uint64_t)key,
+.count = 1u,
+.data = &_denoiserSettings.GetMember(key)
+};
+const ffxReturnCode_t code = FfxApiProxy::D3D12_Configure(&_pDenoiserCtx, &configureDesc.header);
+return code;
 }
