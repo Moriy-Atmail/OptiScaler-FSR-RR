@@ -58,14 +58,33 @@
 /// Denoiser minor version number
 #define FFX_DENOISER_VERSION_MINOR 2
 /// Denoiser patch version number
-#define FFX_DENOISER_VERSION_PATCH 1
 #ifndef FFX_API_EFFECT_ID_DENOISER
 #define FFX_API_EFFECT_ID_DENOISER 0x00050000u
+#endif
+#ifndef FFX_API_EFFECT_ID_RADIANCECACHE
+#define FFX_API_EFFECT_ID_RADIANCECACHE 0x00060000u
 #endif
 #ifndef FFX_API_MAKE_EFFECT_SUB_ID
 #define FFX_API_MAKE_EFFECT_SUB_ID(effectId, subversion) ((effectId & FFX_API_EFFECT_MASK) | (subversion & ~FFX_API_EFFECT_MASK))
 #endif
+#ifndef FFX_API_DISPATCH_DESC_TYPE_RADIANCECACHE
+#define FFX_API_DISPATCH_DESC_TYPE_RADIANCECACHE FFX_API_MAKE_EFFECT_SUB_ID(FFX_API_EFFECT_ID_RADIANCECACHE, 0x04)
+#endif
 
+struct FfxApiFloatCoords3D
+{
+    float x;
+    float y;
+    float z;
+};
+
+struct FfxApiFloatBounds
+{
+    float min;
+    float max;
+};
+
+typedef float FfxApiMatrix4x4[16];
 
 #define FFX_DENOISER_MAKE_VERSION(major, minor, patch) (((major) << 22) | ((minor) << 12) | (patch))
 /// Denoiser combined version number
