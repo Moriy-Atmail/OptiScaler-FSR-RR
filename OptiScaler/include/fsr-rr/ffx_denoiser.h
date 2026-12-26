@@ -48,16 +48,17 @@
 // uint32_t
 // uint64_t
 #include <stdint.h>
-
 //------------------------------------------------------------------------------
 // FFX Denoiser Defines
 //------------------------------------------------------------------------------
 
-/// Denoiser major version number
 #define FFX_DENOISER_VERSION_MAJOR 1
-/// Denoiser minor version number
 #define FFX_DENOISER_VERSION_MINOR 2
-/// Denoiser patch version number
+#define FFX_DENOISER_VERSION_PATCH 1
+
+#define FFX_DENOISER_MAKE_VERSION(major, minor, patch) (((major) << 22) | ((minor) << 12) | (patch))
+#define FFX_DENOISER_VERSION FFX_DENOISER_MAKE_VERSION(FFX_DENOISER_VERSION_MAJOR, FFX_DENOISER_VERSION_MINOR, FFX_DENOISER_VERSION_PATCH)
+
 #ifndef FFX_API_EFFECT_ID_DENOISER
 #define FFX_API_EFFECT_ID_DENOISER 0x00050000u
 #endif
@@ -84,7 +85,10 @@ struct FfxApiFloatBounds
     float max;
 };
 
-typedef float FfxApiMatrix4x4[16];
+struct FfxApiMatrix4x4
+{
+    float m[16];
+};
 
 #define FFX_DENOISER_MAKE_VERSION(major, minor, patch) (((major) << 22) | ((minor) << 12) | (patch))
 /// Denoiser combined version number
