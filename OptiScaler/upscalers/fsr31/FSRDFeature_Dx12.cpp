@@ -439,7 +439,7 @@ auto& state = State::Instance();
 auto& cfg = *Config::Instance();
 const auto& inParams = *InParameters;
 UpdateSize();
-const auto dbgMode = static_cast(cfg.FfxDenoiserDebugMode.value_or_default());
+const auto dbgMode = static_cast<DebugModes>(cfg.FfxDenoiserDebugMode.value_or_default());
 const bool isDebugVis = (uint32_t)dbgMode & (uint32_t) DebugModes::ConversionDebug;
 const bool isDebugComp = ((uint64_t)dbgMode & (uint64_t)DebugModes::CompositionDebug);
 const bool isFfxDebug = dbgMode == DebugModes::FfxDebug;
@@ -682,7 +682,7 @@ if (!FSRDConvShader->DispatchConversion(InCommandList, _convDesc))
 return false;
 return true;
 }
-static bool TryUpdateOption(const CustomOptional& cfgValue, float& currentValue)
+static bool TryUpdateOption(const CustomOptional<float>& cfgValue, float& currentValue)
 {
 if (cfgValue.value_or_default() != currentValue)
 {
