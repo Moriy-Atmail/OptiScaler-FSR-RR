@@ -155,7 +155,7 @@ class FSRDPreprocessor_Dx12
      * @return True if resize succeeded
      */
     bool SetMaxRenderSize(uint32_t width, uint32_t height);
-
+    bool DispatchConversion(ID3D12GraphicsCommandList* cmdList, const ConversionDesc& desc);
     /**
      * @brief Executes the input conversion shader.
      * Input resources must already be in shader-readable state.
