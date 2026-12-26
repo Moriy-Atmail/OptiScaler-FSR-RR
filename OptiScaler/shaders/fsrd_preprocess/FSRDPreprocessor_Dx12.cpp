@@ -603,48 +603,56 @@ bool FSRDPreprocessor_Dx12::DispatchConversion(ID3D12GraphicsCommandList* cmdLis
     return false;
 }
 
-void FSRDPreprocessor_Dx12::GetSignal(ffxDispatchDescDenoiserInput1Signal& signalDesc,
-                                      ffxDispatchDescDenoiser& dispatchDesc) const
+void FSRDPreprocessor_Dx12::GetSignal121(ffxDispatchDescDenoiserIndirectSpecular& specDesc,
+                                         ffxDispatchDescDenoiserIndirectDiffuse& diffDesc,
+                                         ffxDispatchDescDenoiser& dispatchDesc,
+                                         bool isMode2) const
 {
     auto& outResources = m_impl->m_out.Resources;
-    auto& signalData = outResources.Mode1Inputs;
 
-    signalDesc = 
+    if (isMode2)
     {
-        .header = { .type = FFX_API_DISPATCH_DESC_INPUT_1_SIGNAL_TYPE_DENOISER },
-        .radiance = 
+        auto& signalData = outResources.Mode2Inputs;
+
+        specDesc = 
         {
-            .input = ffxApiGetResourceDX12(signalData.Radiance.Get()),
-            .output = ffxApiGetResourceDX12(m_impl->m_outputBuffer1.Get())
-        },
-        .fusedAlbedo = ffxApiGetResourceDX12(signalData.FusedAlbedo.Get())
-    };
+            .header = { .type = FFX_API_DISPATCH_DESC_TYPE_DENOISER_INDIRECT_SPECULAR, .pNext = &diffDesc.header },
+            .signal = 
+            {
+                .input = ffxApiGetResourceDX12(signalData.SpecRadiance.Get()),
+                .output = ffxApiGetResourceDX12(m_impl->m_outputBuffer1.Get()),
+                .checkerboardOrigin = 0
+            }
+        };
 
-    m_impl->SetDescResources(signalDesc.header, dispatchDesc);
-}
-
-void FSRDPreprocessor_Dx12::GetSignal(ffxDispatchDescDenoiserInput2Signals& signalDesc,
-                                      ffxDispatchDescDenoiser& dispatchDesc) const
-{
-    auto& outResources = m_impl->m_out.Resources;
-    auto& signalData = outResources.Mode2Inputs;
-
-    signalDesc = 
+        diffDesc = 
+        {
+            .header = { .type = FFX_API_DISPATCH_DESC_TYPE_DENOISER_INDIRECT_DIFFUSE, .pNext = nullptr },
+            .signal = 
+            {
+                .input = ffxApiGetResourceDX12(signalData.DiffRadiance.Get()),
+                .output = ffxApiGetResourceDX12(m_impl->m_outputBuffer2.Get()),
+                .checkerboardOrigin = 0
+            }
+        };
+    }
+    else
     {
-        .header = { .type = FFX_API_DISPATCH_DESC_INPUT_2_SIGNALS_TYPE_DENOISER }, 
-        .specularRadiance = 
-        {
-            .input = ffxApiGetResourceDX12(signalData.SpecRadiance.Get()),
-            .output = ffxApiGetResourceDX12(m_impl->m_outputBuffer1.Get())
-        },
-        .diffuseRadiance = 
-        {
-            .input = ffxApiGetResourceDX12(signalData.DiffRadiance.Get()),
-            .output = ffxApiGetResourceDX12(m_impl->m_outputBuffer2.Get())
-        },
-    };
+        auto& signalData = outResources.Mode1Inputs;
 
-    m_impl->SetDescResources(signalDesc.header, dispatchDesc);
+        specDesc = 
+        {
+            .header = { .type = FFX_API_DISPATCH_DESC_TYPE_DENOISER_INDIRECT_SPECULAR, .pNext = nullptr },
+            .signal = 
+            {
+                .input = ffxApiGetResourceDX12(signalData.Radiance.Get()),
+                .output = ffxApiGetResourceDX12(m_impl->m_outputBuffer1.Get()),
+                .checkerboardOrigin = 0
+            }
+        };
+    }
+
+    m_impl->SetDescResources(specDesc.header, dispatchDesc);
 }
 
 bool FSRDPreprocessor_Dx12::DispatchComposition(ID3D12GraphicsCommandList* cmdList, const CompositionDesc& desc)
