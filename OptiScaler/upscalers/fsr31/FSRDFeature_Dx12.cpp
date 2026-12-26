@@ -166,6 +166,7 @@ enum class DebugModes : uint64_t
     NormDepth = FSRDConvFlags::DebugNormDepth,
     AlbedoError = FSRDConvFlags::DebugAlbedoError,
 
+
     FloorVariance = FSRDConvFlags::DebugFloorVariance,
     FloorColor = FSRDConvFlags::DebugFloorColor,
 
