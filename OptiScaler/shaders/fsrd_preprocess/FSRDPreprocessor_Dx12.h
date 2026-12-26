@@ -10,8 +10,8 @@ struct ID3D12Device;
 struct ID3D12GraphicsCommandList;
 struct ID3D12Resource;
 
-struct ffxDispatchDescDenoiserInput1Signal;
-struct ffxDispatchDescDenoiserInput2Signals;
+struct ffxDispatchDescDenoiserIndirectSpecular;
+struct ffxDispatchDescDenoiserIndirectDiffuse;
 struct ffxDispatchDescDenoiser;
 
 /**
@@ -164,22 +164,10 @@ class FSRDPreprocessor_Dx12
      * @param inputs Input resource pointers
      * @param constants Per-frame constant buffer values
      * @return True if dispatch completed successfully
-     */
-    bool DispatchConversion(ID3D12GraphicsCommandList* cmdList, const ConversionDesc& desc);
-
-    /**
-     * @brief Configures input/output resources after input conversion for FSR-RR with Mode-1 fused inputs.
-     * Resources are transitioned to SRV state and valid until the next conversion or composition dispatch.
-     * Must be re-acquired after each dispatch (lifetime managed internally).
-     */
-    void GetSignal(ffxDispatchDescDenoiserInput1Signal& signalDesc, ffxDispatchDescDenoiser& dispatchDesc) const;
-
-    /**
-     * @brief Configures input/output resources after input conversion for FSR-RR with Mode-2 discrete diffuse/specular color.
-     * Resources are transitioned to SRV state and valid until the next conversion or composition dispatch.
-     * Must be re-acquired after each dispatch (lifetime managed internally).
-     */
-    void GetSignal(ffxDispatchDescDenoiserInput2Signals& signalDesc, ffxDispatchDescDenoiser& dispatchDesc) const;
+    void GetSignal121(ffxDispatchDescDenoiserIndirectSpecular& specDesc,
+                  ffxDispatchDescDenoiserIndirectDiffuse& diffDesc,
+                  ffxDispatchDescDenoiser& dispatchDesc,
+                  bool isMode2) const;
 
     /**
      * @brief Composes the denoised radiance from FSR-RR with the skip signal previously generated 
